@@ -1,9 +1,15 @@
 <script setup>
+import ProfileDashboard from '../components/ProfileDashboard.vue';
 import MobileProfileNavigation from '../components/MobileProfileNavigation.vue';
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { formatDatePart as passDatePart, formatDateTime as dateTimeText, formatTimePart as passTimePart } from '../utils/dateTime';
 
+const showDetails = ref(window.location.hash === '#details');
 const props = defineProps({
+    selfView: Boolean,
+    semesterOptions: { type: Array, default: () => [] },
+    minWeek: Number,
+    maxWeek: Number,
     student: { type: Object, required: true },
     families: { type: Array, default: () => [] },
     awards: { type: Array, default: () => [] },
@@ -379,7 +385,9 @@ async function saveFamily() {
 </script>
 
 <template>
-    <main class="mx-auto max-w-[1800px] px-4 py-8 sm:px-6 lg:px-8 ui-page">
+    <ProfileDashboard :data="props" :families="familyRows" :details="showDetails && !selfView"
+        @toggle="showDetails = $event" />
+    <main v-if="showDetails && !selfView" class="mx-auto max-w-[1800px] px-4 py-8 sm:px-6 lg:px-8 ui-page">
         <header class="mb-6 rounded-lg border border-line bg-surface p-6 shadow-sm ui-card">
             <div class="flex flex-wrap items-center justify-between gap-3 mobile-wrap">
                 <div>
@@ -592,9 +600,9 @@ async function saveFamily() {
                             {{ scheduleVisible ? '收起课表' : '展开课表' }}
                         </button>
                         <template v-if="scheduleVisible">
-                            <a v-if="props.prevWeekUrl" :href="props.prevWeekUrl" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:bg-surface-raised ui-button" @click="rememberScrollPosition">上周</a>
+                            <a v-if="props.prevWeekUrl" :href="props.prevWeekUrl + '#details'" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:bg-surface-raised ui-button" @click="rememberScrollPosition">上周</a>
                             <button v-else type="button" class="rounded-lg border border-line px-3 py-2 text-sm text-muted ui-button" disabled>上周</button>
-                            <a v-if="props.nextWeekUrl" :href="props.nextWeekUrl" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:bg-surface-raised ui-button" @click="rememberScrollPosition">下周</a>
+                            <a v-if="props.nextWeekUrl" :href="props.nextWeekUrl + '#details'" class="rounded-lg border border-line px-3 py-2 text-sm text-muted hover:bg-surface-raised ui-button" @click="rememberScrollPosition">下周</a>
                             <button v-else type="button" class="rounded-lg border border-line px-3 py-2 text-sm text-muted ui-button" disabled>下周</button>
                         </template>
                     </div>

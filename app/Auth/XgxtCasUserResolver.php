@@ -4,6 +4,7 @@ namespace App\Auth;
 
 use App\Contracts\CasUserResolver;
 use App\Models\StaffMember;
+use App\Models\Student;
 use App\Models\User;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Hash;
@@ -21,7 +22,8 @@ class XgxtCasUserResolver implements CasUserResolver
             throw new AccessDeniedHttpException('当前账号已不在在职教职工目录中。');
         }
 
-        $defaultRole = User::query()->count() === 0 ? User::ROLE_SUPER_ADMIN : User::ROLE_STAFF;
+        $defaultRole = ! User::query()->exists() && ! Student::where('xgh', $username)->exists()
+            ? User::ROLE_SUPER_ADMIN : User::ROLE_STAFF;
 
         $values = [
             'name' => $staff?->name ?? $this->firstAttribute($attributes, ['name', 'xm', 'cn', 'displayName', 'userName']) ?? $username,

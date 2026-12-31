@@ -4,7 +4,11 @@
 @section('page', 'studentProfile')
 @section('props')
 @php
-    $pageProps = [
+    $pageProps = $selfProps ?? [
+        "selfView" => $selfView,
+        "semesterOptions" => $semesterOptions,
+        "minWeek" => $minWeek,
+        "maxWeek" => $maxWeek,
         "student" => $student,
         "families" => $families,
         "awards" => $awards,

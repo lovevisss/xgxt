@@ -118,6 +118,16 @@ Route::middleware(['cas.auth', 'admin.auth'])->group(function (): void {
     });
 });
 
+Route::get('/my/profile', [StudentController::class, 'myProfile'])
+    ->middleware('cas.auth')->name('students.mine');
+
 Route::get('/', function () {
+    $user = \App\Support\CurrentUser::get();
+    if (config('cas.enabled') && filled($user?->cas_username)
+        && ! app(\App\Services\StudentAccess::class)->capabilities()['students']
+        && \App\Models\Student::where('xgh', $user->cas_username)->exists()) {
+        return redirect()->route('students.mine');
+    }
+
     return view('welcome');
 });

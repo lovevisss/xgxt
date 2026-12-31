@@ -47,8 +47,8 @@ const currentPage = computed(() => pages[props.page] || null);
 </script>
 
 <template>
-    <div :class="{ 'workspace-shell': workspace.authenticated }">
-        <WorkspaceNavigation v-if="workspace.authenticated" :workspace="workspace" :page="page" />
+    <div :class="{ 'workspace-shell': workspace.authenticated && page !== 'studentProfile' }">
+        <WorkspaceNavigation v-if="workspace.authenticated && page !== 'studentProfile'" :workspace="workspace" :page="page" />
         <component :is="currentPage" v-if="currentPage" v-bind="initialProps" />
     </div>
     <div v-if="!currentPage" class="mx-auto mt-10 max-w-2xl rounded-lg border border-danger-line bg-danger-surface p-4 text-danger">

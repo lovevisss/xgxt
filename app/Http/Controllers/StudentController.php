@@ -327,6 +327,23 @@ class StudentController extends Controller
     {
         $student = Student::where('xgh', $xgh)->firstOrFail();
         abort_unless($this->canViewStudent($student), 403, '无权查看此学生的信息。');
+
+        return $this->profileView($student, false);
+    }
+
+    public function myProfile()
+    {
+        $username = CurrentUser::get()?->cas_username;
+        abort_unless(filled($username), 403);
+        $student = Student::where('xgh', $username)->firstOrFail();
+        abort_unless((string) $student->xgh === (string) $username, 403);
+
+        return $this->profileView($student, true);
+    }
+
+    private function profileView(Student $student, bool $self)
+    {
+        $xgh = $student->xgh;
         $families = $this->latestStudentFamilies($xgh);
         $awards = StudentAward::query()
             ->where('student_xgh', $xgh)
@@ -339,12 +356,12 @@ class StudentController extends Controller
             ->orderByDesc('annual_year')
             ->orderByDesc('punished_at')
             ->get();
-        $loans = StudentLoan::query()
+        $loans = $self ? collect() : StudentLoan::query()
             ->where('student_xgh', $xgh)
             ->orderByDesc('annual_year')
             ->orderBy('source')
             ->get();
-        $supportRecipients = StudentSupportRecipient::query()
+        $supportRecipients = $self ? collect() : StudentSupportRecipient::query()
             ->where('student_xgh', $xgh)
             ->orderByDesc('academic_year')
             ->get();
@@ -356,7 +373,7 @@ class StudentController extends Controller
                 ->orderBy('award_name')
                 ->get()
             : collect();
-        $educationHistories = Schema::hasTable('student_education_histories')
+        $educationHistories = ! $self && Schema::hasTable('student_education_histories')
             ? StudentEducationHistory::query()
                 ->where('stu_no', $xgh)
                 ->orderByRaw('sort IS NULL')
@@ -365,13 +382,13 @@ class StudentController extends Controller
                 ->get()
             : collect();
         $currentYear = (int) now()->year;
-        $medicalInsurances = Schema::hasTable('student_medical_insurances')
+        $medicalInsurances = ! $self && Schema::hasTable('student_medical_insurances')
             ? StudentMedicalInsurance::query()
                 ->where('student_xgh', $xgh)
                 ->orderByDesc('annual_year')
                 ->get()
             : collect();
-        $safetyInsurances = Schema::hasTable('student_safety_insurances')
+        $safetyInsurances = ! $self && Schema::hasTable('student_safety_insurances')
             ? StudentSafetyInsurance::query()
                 ->where('student_xgh', $xgh)
                 ->orderByDesc('annual_year')
@@ -383,13 +400,13 @@ class StudentController extends Controller
                 ->orderByDesc('academic_year')
                 ->get()
             : collect();
-        $comprehensiveAssessments = Schema::hasTable('student_comprehensive_assessments')
+        $comprehensiveAssessments = ! $self && Schema::hasTable('student_comprehensive_assessments')
             ? StudentComprehensiveAssessment::query()
                 ->where('student_xgh', $xgh)
                 ->orderByDesc('academic_year')
                 ->get()
             : collect();
-        $moralAssessments = Schema::hasTable('student_moral_assessments')
+        $moralAssessments = ! $self && Schema::hasTable('student_moral_assessments')
             ? StudentMoralAssessment::query()
                 ->where('student_xgh', $xgh)
                 ->orderByDesc('academic_year')
@@ -406,19 +423,25 @@ class StudentController extends Controller
                 ->get()
             : collect();
         $dormitory = StudentDormitory::query()->where('xh', $xgh)->first();
-        $dormitoryResidents = filled($dormitory?->ssh)
-            ? $this->buildDormitoryResidents($dormitory->ssh, $xgh)
-            : collect();
-        $roommates = $dormitoryResidents
-            ->reject(fn (array $resident) => $resident['is_current_student'])
-            ->values();
-        $dormitorySummary = $this->buildDormitorySummary($dormitoryResidents, $xgh);
+        if ($self) {
+            $roommates = filled($dormitory?->ssh)
+                ? StudentDormitory::where('ssh', $dormitory->ssh)->where('xh', '!=', $xgh)
+                    ->orderBy('ch')->get(['xm', 'xy', 'zy', 'bj'])
+                : collect();
+        } else {
+            $dormitoryResidents = filled($dormitory?->ssh)
+                ? $this->buildDormitoryResidents($dormitory->ssh, $xgh)
+                : collect();
+            $roommates = $dormitoryResidents
+                ->reject(fn (array $resident) => $resident['is_current_student'])
+                ->values();
+            $dormitorySummary = $this->buildDormitorySummary($dormitoryResidents, $xgh);
+        }
         $recentPasses = Pass::query()
             ->where('gh', $xgh)
             ->orderByDesc('smsj')
             ->limit(5)
             ->get(['gh', 'xm', 'smsj', 'smdd', 'crlx', 'device', 'sblx']);
-        $companionInsights = $this->buildCompanionInsights($xgh);
         $selectedSemester = trim((string) request('xnxq', ''));
         $semesterOptions = StudentCourseSchedule::query()
             ->where('xh', $xgh)
@@ -427,7 +450,7 @@ class StudentController extends Controller
             ->orderByDesc('xnxq')
             ->pluck('xnxq');
 
-        if ($selectedSemester === '') {
+        if ($selectedSemester === '' || ! $semesterOptions->contains($selectedSemester)) {
             $selectedSemester = $this->resolveDefaultSemester($semesterOptions);
         }
 
@@ -463,13 +486,52 @@ class StudentController extends Controller
             ->get();
         $gradesBySemester = $this->buildGradesBySemester($gradeRows);
         $earnedCreditsTotal = $this->earnedCreditsTotal($gradeRows);
-        $averageGpa = $this->averageGpa($gradeRows);
         $academicYearAverages = Schema::hasTable('student_academic_year_averages')
             ? StudentAcademicYearAverage::query()
                 ->where('student_xgh', $xgh)
                 ->orderByDesc('academic_year')
                 ->get()
             : collect();
+        $navigation = [
+            'selfView' => $self,
+            'semesterOptions' => $semesterOptions->filter()->values()->map(fn ($value) => [
+                'value' => $value, 'label' => $this->formatSemesterLabel($value),
+            ]),
+            'minWeek' => $minWeek,
+            'maxWeek' => $maxWeek,
+        ];
+
+        if ($self) {
+            // Only project fields used by the student dashboard. Never serialize staff records.
+            $rows = fn (Collection $items, array $fields) => $items->map(fn ($item) => $item->only($fields))->values();
+
+            return view('student-profile', ['selfProps' => $navigation + [
+                'student' => $student->only(['xgh', 'xm', 'xbm', 'dwmc', 'bjmc', 'yddh', 'jg', 'student_category']) + [
+                    'masked_id' => filled($student->sfzjh) ? '**************'.substr($student->sfzjh, -4) : null,
+                ],
+                'families' => $rows($families, ['name', 'relationship', 'specific_relationship', 'phone']),
+                'roommates' => $roommates,
+                'dormitory' => $dormitory?->only(['ssh', 'zy']),
+                'recentPasses' => $rows($recentPasses, ['smsj', 'smdd', 'crlx']),
+                'awards' => $rows($awards, ['annual_year', 'award_name', 'level']),
+                'technologyCompetitionAwards' => $rows($technologyCompetitionAwards, ['awarded_at', 'annual_year', 'award_name', 'grade']),
+                'punishments' => $rows($punishments, ['annual_year', 'punished_at', 'reason']),
+                'physicalTests' => $rows($physicalTests, ['academic_year', 'score', 'remark']),
+                'cadreAssessments' => $rows($cadreAssessments, ['academic_year', 'position', 'grade', 'total_score']),
+                'academicYearAverages' => $rows($academicYearAverages, ['academic_year', 'class_rank', 'class_size', 'major_rank', 'major_size']),
+                'earnedCreditsTotal' => $earnedCreditsTotal,
+                'gradesBySemester' => $gradesBySemester,
+                'weeklySchedule' => $weeklySchedule,
+                'selectedSemester' => $selectedSemester,
+                'selectedWeek' => $selectedWeek,
+            ]]);
+        }
+
+        $student->setAttribute('status', match (true) {
+            $student->exclude_until?->isFuture() => 'excluded',
+            ! $student->last_smsj || $student->last_smsj->lt(now()->subDays(7)) => 'lost',
+            default => 'normal',
+        });
         $averageService = app(StudentAcademicYearAverageService::class);
         $academicYearAverages = $academicYearAverages->map(function (StudentAcademicYearAverage $average) use ($averageService, $xgh) {
             $average->setAttribute(
@@ -480,7 +542,9 @@ class StudentController extends Controller
             return $average;
         });
 
-        return view('student-profile', [
+        $weekUrl = fn (int $week) => route('students.profile', ['xgh' => $xgh, 'xnxq' => $selectedSemester, 'week' => $week]);
+
+        return view('student-profile', $navigation + [
             'student' => $student,
             'families' => $families,
             'awards' => $awards,
@@ -506,18 +570,18 @@ class StudentController extends Controller
             'selectedWeek' => $selectedWeek,
             'weekLabel' => '第'.$selectedWeek.'周',
             'prevWeekUrl' => $selectedWeek > $minWeek && $selectedSemester !== ''
-                ? route('students.profile', ['xgh' => $xgh, 'xnxq' => $selectedSemester, 'week' => $selectedWeek - 1])
+                ? $weekUrl($selectedWeek - 1)
                 : null,
             'nextWeekUrl' => $selectedWeek < $maxWeek && $selectedSemester !== ''
-                ? route('students.profile', ['xgh' => $xgh, 'xnxq' => $selectedSemester, 'week' => $selectedWeek + 1])
+                ? $weekUrl($selectedWeek + 1)
                 : null,
             'weeklySchedule' => $weeklySchedule,
             'gradesBySemester' => $gradesBySemester,
             'academicYearAverages' => $academicYearAverages,
             'earnedCreditsTotal' => $earnedCreditsTotal,
-            'averageGpa' => $averageGpa,
+            'averageGpa' => $this->averageGpa($gradeRows),
             'recentPasses' => $recentPasses,
-            'companionInsights' => $companionInsights,
+            'companionInsights' => $this->buildCompanionInsights($xgh),
             'canUpdateFamilies' => $student->student_category === Student::CATEGORY_CURRENT && CurrentUser::canManageStudent($student),
         ]);
     }
@@ -553,7 +617,7 @@ class StudentController extends Controller
         $this->applyStudentVisibility($studentQuery);
         $students = $studentQuery
             ->whereIn('xgh', $residents->pluck('xh')->filter()->values())
-            ->get(['xgh', 'xm', 'dwmc', 'dwbm', 'bjmc', 'last_smsj', 'exclude_until'])
+            ->get(['xgh', 'xm', 'dwmc', 'dwbm', 'bjmc', 'last_smsj', 'exclude_until', 'yddh'])
             ->keyBy('xgh');
 
         $now = now();
@@ -573,6 +637,7 @@ class StudentController extends Controller
             return [
                 'xh' => $resident->xh,
                 'xm' => $student?->xm ?: $resident->xm,
+                ...($currentXgh !== null ? ['yddh' => $student?->yddh] : []),
                 'xy' => $resident->xy ?: $student?->dwmc,
                 'zy' => $resident->zy,
                 'bj' => $resident->bj ?: $student?->bjmc,
